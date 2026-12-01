@@ -9,7 +9,8 @@ const nextConfig: NextConfig = {
     ],
   },
 
-  // Include Prisma Query Engine in Vercel deployment
+  serverExternalPackages: ["@prisma/client", "prisma"],
+
   outputFileTracingIncludes: {
     "/*": ["./app/generated/prisma/libquery_engine-rhel-openssl-3.0.x.so.node"],
   },
