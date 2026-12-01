@@ -193,7 +193,10 @@ export default function ItineraryMap({ itineraries }: MapProps) {
 
   return (
     <div className="h-full w-full">
-      <APIProvider apiKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY!}>
+      <APIProvider
+        apiKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY!}
+        version="weekly"
+      >
         <Map
           defaultCenter={center}
           defaultZoom={sortedLocations.length > 0 ? 12 : 2}
