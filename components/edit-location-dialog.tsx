@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { useRouter } from "next/navigation";
+import { APIProvider } from "@vis.gl/react-google-maps";
 
 import {
   CalendarDays,
@@ -15,6 +16,8 @@ import {
 } from "lucide-react";
 
 import type { Location } from "@/app/generated/prisma/client";
+
+import LocationAutocomplete from "@/components/location-autocomplete";
 
 import {
   updateLocation,
@@ -274,15 +277,17 @@ export default function EditLocationDialog({
               Location Name
             </label>
 
-            <input
-              id={`address-${location.id}`}
-              name="address"
-              defaultValue={location.locationTitle}
-              required
-              maxLength={500}
-              disabled={isPending}
-              className={inputClassName}
-            />
+            <APIProvider
+              apiKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY!}
+              version="weekly"
+            >
+              <LocationAutocomplete
+                name="address"
+                defaultValue={location.locationTitle}
+                required
+                disabled={isPending}
+              />
+            </APIProvider>
           </div>
 
           {/* ====================================== */}
@@ -304,21 +309,21 @@ export default function EditLocationDialog({
               <SelectTrigger
                 id={`day-${location.id}`}
                 className="
-                      !h-12 w-full rounded-xl
-                      border border-input !bg-white
-                      px-4 text-sm text-foreground
-                      shadow-none transition-all
-                      hover:border-brand-olive
-                      focus:border-brand-orange
-                      focus:ring-2
-                      focus:ring-brand-orange/25
-                      focus-visible:!border-brand-orange
-                      focus-visible:!ring-2
-                      focus-visible:!ring-brand-orange/25
-                      data-[state=open]:!border-brand-orange
-                      data-[state=open]:!ring-2
-                      data-[state=open]:!ring-brand-orange/25
-                    "
+                     !h-12 w-full rounded-xl
+                     border border-input !bg-white
+                     px-4 text-sm text-foreground
+                     shadow-none transition-all
+                     hover:border-brand-olive
+                     focus:border-brand-orange
+                     focus:ring-2
+                     focus:ring-brand-orange/25
+                     focus-visible:!border-brand-orange
+                     focus-visible:!ring-2
+                     focus-visible:!ring-brand-orange/25
+                     data-[state=open]:!border-brand-orange
+                     data-[state=open]:!ring-2
+                     data-[state=open]:!ring-brand-orange/25
+                   "
               >
                 <SelectValue placeholder="Select a trip day" />
               </SelectTrigger>
@@ -330,28 +335,28 @@ export default function EditLocationDialog({
                 sideOffset={3}
                 avoidCollisions={false}
                 className="
-    z-50
-    !w-[var(--radix-select-trigger-width)]
-    !min-w-[var(--radix-select-trigger-width)]
-    max-h-64
-    overflow-hidden
-    rounded-xl
-    border border-border
-    !bg-white
-    !p-0
-    shadow-xl
-  "
+   z-50
+   !w-[var(--radix-select-trigger-width)]
+   !min-w-[var(--radix-select-trigger-width)]
+   max-h-64
+   overflow-hidden
+   rounded-xl
+   border border-border
+   !bg-white
+   !p-0
+   shadow-xl
+ "
               >
                 <SelectItem
                   value="unscheduled"
                   className="
-      !rounded-none
-      !m-0
-      py-3 pl-5 pr-10
-      text-sm text-brand-ink
-      data-[highlighted]:!bg-brand-gold
-      data-[highlighted]:!text-brand-ink
-    "
+     !rounded-none
+     !m-0
+     py-3 pl-5 pr-10
+     text-sm text-brand-ink
+     data-[highlighted]:!bg-brand-gold
+     data-[highlighted]:!text-brand-ink
+   "
                 >
                   Unscheduled
                 </SelectItem>
@@ -362,13 +367,13 @@ export default function EditLocationDialog({
                       key={day}
                       value={String(day)}
                       className="
-        !rounded-none
-        !m-0
-        py-3 pl-5 pr-10
-        text-sm text-brand-ink
-        data-[highlighted]:!bg-brand-gold
-        data-[highlighted]:!text-brand-ink
-      "
+       !rounded-none
+       !m-0
+       py-3 pl-5 pr-10
+       text-sm text-brand-ink
+       data-[highlighted]:!bg-brand-gold
+       data-[highlighted]:!text-brand-ink
+     "
                     >
                       Day {day} — {getDayDate(day)}
                     </SelectItem>
@@ -428,7 +433,7 @@ export default function EditLocationDialog({
           <div>
             <label htmlFor={`notes-${location.id}`} className={labelClassName}>
               <NotebookPen className="h-4 w-4 text-brand-orange" />
-              Notes
+              Note
               <span className="font-normal text-muted-foreground">
                 (optional)
               </span>
