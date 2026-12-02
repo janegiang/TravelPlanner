@@ -282,7 +282,7 @@ export default function NewLocationClient({
             <div>
               <label htmlFor="notes" className={labelClassName}>
                 <NotebookPen className="h-4 w-4 text-brand-orange" />
-                Notes
+                Note
                 <span className="font-normal text-muted-foreground">
                   (optional)
                 </span>
