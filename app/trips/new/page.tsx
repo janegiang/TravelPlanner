@@ -525,6 +525,9 @@ export default function NewTrip() {
               <label htmlFor="coverImage" className={labelStyle}>
                 <ImageIcon className="h-4 w-4 text-brand-orange" />
                 Trip Cover Image
+                <span className="font-normal text-muted-foreground">
+                  (optional)
+                </span>
               </label>
               <div className="rounded-xl border-2 border-dashed border-border bg-white p-5">
                 {imageUrl ? (
