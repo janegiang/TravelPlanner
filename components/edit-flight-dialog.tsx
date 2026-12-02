@@ -1,41 +1,29 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
-
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { APIProvider } from "@vis.gl/react-google-maps";
 
 import {
   CalendarDays,
-  Clock3,
-  MapPin,
-  NotebookPen,
+  Plane,
+  Hash,
   X,
   AlertTriangle,
   Save,
 } from "lucide-react";
 
-import type { Location } from "@/app/generated/prisma/client";
+import type { Flight } from "@/app/generated/prisma/client";
 
-import LocationAutocomplete from "@/components/location-autocomplete";
-
-import {
-  updateLocation,
-  type PendingLocationMove,
-} from "@/lib/actions/update-location";
-
-import { getTripDuration, formatTripDate } from "@/lib/trip-dates";
+import { updateFlight } from "@/lib/actions/update-flight";
 
 import { Button } from "@/components/ui/button";
-import TimePicker from "@/components/time-picker";
+import { Calendar, CalendarDayButton } from "@/components/ui/calendar";
 
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 
 import {
   Dialog,
@@ -50,130 +38,131 @@ import {
 // TYPES
 // ======================================
 
-interface EditLocationDialogProps {
-  location: Location;
+interface EditFlightDialogProps {
+  flight: Flight;
   tripId: string;
-  startDate: Date | string;
-  endDate: Date | string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-
-  // True when opened from Activity Time Conflict.
-  focusTime?: boolean;
-
-  // Original requested drag destination.
-  pendingMove?: PendingLocationMove | null;
 }
 
 // ======================================
-// EDIT LOCATION DIALOG
+// DATE HELPERS
 // ======================================
 
-export default function EditLocationDialog({
-  location,
+function parseFlightDate(value: string): Date | undefined {
+  const datePart = value.split("T")[0];
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart);
+
+  if (!match) return undefined;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  const date = new Date(year, month - 1, day);
+
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return undefined;
+  }
+
+  return date;
+}
+
+function formatDateValue(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function formatDisplayDate(date: Date): string {
+  return date.toLocaleDateString("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "numeric",
+  });
+}
+
+// ======================================
+// EDIT FLIGHT DIALOG
+// ======================================
+
+export default function EditFlightDialog({
+  flight,
   tripId,
-  startDate,
-  endDate,
   open,
   onOpenChange,
-  focusTime = false,
-  pendingMove = null,
-}: EditLocationDialogProps) {
+}: EditFlightDialogProps) {
   const router = useRouter();
 
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  const timeFieldRef = useRef<HTMLDivElement>(null);
-
-  const duration = getTripDuration(startDate, endDate);
-
   // ======================================
-  // INITIAL TRIP DAY
+  // CALENDAR STATE
   // ======================================
 
-  // If opened after a time conflict, use the
-  // destination day from the original drag.
-  //
-  // Otherwise use the location's current day.
-  const selectedDay = pendingMove ? pendingMove.targetDay : location.dayNumber;
+  const [departureDate, setDepartureDate] = useState<Date | undefined>(() =>
+    parseFlightDate(flight.departureDate),
+  );
 
-  const initialDay =
-    selectedDay !== null && selectedDay >= 1 && selectedDay <= duration
-      ? String(selectedDay)
-      : "unscheduled";
+  const [calendarOpen, setCalendarOpen] = useState(false);
 
-  // ======================================
-  // FOCUS ACTIVITY TIME
-  // ======================================
-
-  useEffect(() => {
-    if (!open || !focusTime) {
-      return;
-    }
-
-    const frame = requestAnimationFrame(() => {
-      const timeButton =
-        timeFieldRef.current?.querySelector<HTMLButtonElement>("button");
-
-      timeButton?.focus();
-    });
-
-    return () => {
-      cancelAnimationFrame(frame);
-    };
-  }, [open, focusTime]);
+  const [calendarMonth, setCalendarMonth] = useState<Date>(
+    () => parseFlightDate(flight.departureDate) ?? new Date(),
+  );
 
   // ======================================
-  // FORMAT TRIP DAY
+  // RESET CALENDAR
   // ======================================
 
-  function getDayDate(day: number) {
-    const date = new Date(startDate);
+  function resetCalendar() {
+    const savedDate = parseFlightDate(flight.departureDate);
 
-    date.setUTCDate(date.getUTCDate() + day - 1);
-
-    return formatTripDate(date);
+    setDepartureDate(savedDate);
+    setCalendarMonth(savedDate ?? new Date());
+    setCalendarOpen(false);
+    setError(null);
   }
 
   // ======================================
-  // SUBMIT FORM
+  // FORM SUBMISSION
   // ======================================
 
   function handleSubmit(formData: FormData) {
     setError(null);
 
+    if (!departureDate) {
+      setError("Please select a departure date.");
+      return;
+    }
+
+    // Send the selected date to the existing
+    // updateFlight server action.
+    formData.set("userFlightDate", formatDateValue(departureDate));
+
     startTransition(async () => {
       try {
-        // Convert Unscheduled to the empty string
-        // expected by the server action.
-        if (formData.get("dayNumber") === "unscheduled") {
-          formData.set("dayNumber", "");
-        }
+        await updateFlight(flight.id, tripId, formData);
 
-        // Save the edited location.
-        //
-        // If pendingMove exists, the server also
-        // completes the original requested drag.
-        await updateLocation(
-          location.id,
-          tripId,
-          formData,
-          pendingMove ?? undefined,
-        );
-
-        // Close only after successful saving.
+        // Close only after a successful update.
         onOpenChange(false);
 
-        // Refresh itinerary data.
+        // Refresh flight information on the page.
         router.refresh();
       } catch (error) {
-        console.error("Failed to update location:", error);
+        console.error("Failed to update flight:", error);
 
         setError(
           error instanceof Error
             ? error.message
-            : "Could not update location. Please try again.",
+            : "Could not update flight. Please try again.",
         );
       }
     });
@@ -203,12 +192,13 @@ export default function EditLocationDialog({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (isPending) {
-          return;
-        }
+        // Prevent closing while saving.
+        if (isPending) return;
 
         if (nextOpen) {
-          setError(null);
+          resetCalendar();
+        } else {
+          setCalendarOpen(false);
         }
 
         onOpenChange(nextOpen);
@@ -224,21 +214,19 @@ export default function EditLocationDialog({
 
         <DialogHeader className="rounded-t-2xl bg-brand-olive px-6 py-6 text-left sm:px-8">
           <div className="flex items-center gap-4">
-            {/* Location Icon */}
+            {/* Flight Icon */}
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-white/15">
-              <MapPin className="h-7 w-7 text-white" />
+              <Plane className="h-7 w-7 text-white" />
             </div>
 
             {/* Header Text */}
             <div className="min-w-0 flex-1">
               <DialogTitle className="text-2xl font-bold tracking-tight text-white">
-                {focusTime ? "Adjust Activity Time" : "Edit Location"}
+                Edit Flight
               </DialogTitle>
 
               <DialogDescription className="mt-1 text-sm leading-relaxed text-white/90">
-                {focusTime
-                  ? "Choose a new time to complete your requested itinerary change."
-                  : "Update the details of this stop."}
+                Update flight details.
               </DialogDescription>
             </div>
 
@@ -247,8 +235,8 @@ export default function EditLocationDialog({
               type="button"
               disabled={isPending}
               onClick={() => onOpenChange(false)}
-              aria-label="Close edit location"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label="Close edit flight"
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               <X className="h-5 w-5" />
             </button>
@@ -256,7 +244,7 @@ export default function EditLocationDialog({
         </DialogHeader>
 
         {/* ====================================== */}
-        {/* EDIT LOCATION FORM */}
+        {/* EDIT FLIGHT FORM */}
         {/* ====================================== */}
 
         <form
@@ -265,190 +253,264 @@ export default function EditLocationDialog({
           aria-busy={isPending}
         >
           {/* ====================================== */}
-          {/* LOCATION NAME */}
+          {/* FLIGHT NUMBER */}
           {/* ====================================== */}
 
           <div>
             <label
-              htmlFor={`address-${location.id}`}
+              htmlFor={`flight-number-${flight.id}`}
               className={labelClassName}
             >
-              <MapPin className="h-4 w-4 text-brand-orange" />
-              Location Name
+              <Hash className="h-4 w-4 text-brand-orange" />
+              Flight Number
             </label>
 
-            <APIProvider
-              apiKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY!}
-              version="weekly"
-            >
-              <LocationAutocomplete
-                name="address"
-                defaultValue={location.locationTitle}
-                required
-                disabled={isPending}
-              />
-            </APIProvider>
+            <input
+              id={`flight-number-${flight.id}`}
+              name="flightNumber"
+              type="text"
+              defaultValue={flight.flightNumber}
+              required
+              maxLength={20}
+              autoComplete="off"
+              disabled={isPending}
+              placeholder="e.g. NH105"
+              className={inputClassName}
+            />
           </div>
 
           {/* ====================================== */}
-          {/* TRIP DAY */}
+          {/* DEPARTURE DATE */}
           {/* ====================================== */}
 
           <div>
-            <label htmlFor={`day-${location.id}`} className={labelClassName}>
+            <label
+              htmlFor={`flight-date-${flight.id}`}
+              className={labelClassName}
+            >
               <CalendarDays className="h-4 w-4 text-brand-orange" />
-              Trip Day
+              Departure Date
             </label>
 
-            <Select
-              key={`${location.id}-${initialDay}`}
-              name="dayNumber"
-              defaultValue={initialDay}
-              disabled={isPending}
-            >
-              <SelectTrigger
-                id={`day-${location.id}`}
-                className="
-                     !h-12 w-full rounded-xl
-                     border border-input !bg-white
-                     px-4 text-sm text-foreground
-                     shadow-none transition-all
-                     hover:border-brand-olive
-                     focus:border-brand-orange
-                     focus:ring-2
-                     focus:ring-brand-orange/25
-                     focus-visible:!border-brand-orange
-                     focus-visible:!ring-2
-                     focus-visible:!ring-brand-orange/25
-                     data-[state=open]:!border-brand-orange
-                     data-[state=open]:!ring-2
-                     data-[state=open]:!ring-brand-orange/25
-                   "
-              >
-                <SelectValue placeholder="Select a trip day" />
-              </SelectTrigger>
+            {/* Value submitted to server action */}
+            <input
+              type="hidden"
+              name="userFlightDate"
+              value={departureDate ? formatDateValue(departureDate) : ""}
+            />
 
-              <SelectContent
-                position="popper"
-                side="bottom"
-                align="start"
-                sideOffset={3}
-                avoidCollisions={false}
-                className="
-   z-50
-   !w-[var(--radix-select-trigger-width)]
-   !min-w-[var(--radix-select-trigger-width)]
-   max-h-64
-   overflow-hidden
-   rounded-xl
-   border border-border
-   !bg-white
-   !p-0
-   shadow-xl
- "
-              >
-                <SelectItem
-                  value="unscheduled"
-                  className="
-     !rounded-none
-     !m-0
-     py-3 pl-5 pr-10
-     text-sm text-brand-ink
-     data-[highlighted]:!bg-brand-gold
-     data-[highlighted]:!text-brand-ink
-   "
+            <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  id={`flight-date-${flight.id}`}
+                  type="button"
+                  disabled={isPending}
+                  aria-label="Choose departure date"
+                  aria-expanded={calendarOpen}
+                  className={
+                    "flex h-12 w-full items-center justify-between " +
+                    "rounded-xl border border-input bg-white px-4 " +
+                    "text-sm text-foreground transition-all " +
+                    "hover:border-brand-olive " +
+                    "focus:outline-none " +
+                    "focus:border-primary " +
+                    "focus:ring-2 focus:ring-primary/20 " +
+                    "data-[state=open]:border-brand-orange " +
+                    "data-[state=open]:ring-2 " +
+                    "data-[state=open]:ring-brand-orange/25 " +
+                    "disabled:cursor-not-allowed disabled:opacity-60"
+                  }
                 >
-                  Unscheduled
-                </SelectItem>
+                  <span
+                    className={
+                      departureDate
+                        ? "text-foreground"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    {departureDate
+                      ? formatDisplayDate(departureDate)
+                      : "mm/dd/yyyy"}
+                  </span>
 
-                {Array.from({ length: duration }, (_, index) => index + 1).map(
-                  (day) => (
-                    <SelectItem
-                      key={day}
-                      value={String(day)}
-                      className="
-       !rounded-none
-       !m-0
-       py-3 pl-5 pr-10
-       text-sm text-brand-ink
-       data-[highlighted]:!bg-brand-gold
-       data-[highlighted]:!text-brand-ink
-     "
-                    >
-                      Day {day} — {getDayDate(day)}
-                    </SelectItem>
-                  ),
-                )}
-              </SelectContent>
-            </Select>
+                  <CalendarDays className="h-5 w-5 text-brand-orange" />
+                </button>
+              </PopoverTrigger>
 
-            {pendingMove && (
-              <p className="mt-2 text-xs leading-relaxed text-brand-olive">
-                This day was selected from your original drag-and-drop
-                destination.
-              </p>
-            )}
+              {/* ====================================== */}
+              {/* COMPACT CALENDAR POPUP */}
+              {/* ====================================== */}
+
+              <PopoverContent
+                align="start"
+                side="bottom"
+                sideOffset={6}
+                avoidCollisions
+                collisionPadding={12}
+                onInteractOutside={(event) => {
+                  // Prevent the dialog from treating
+                  // calendar interaction as outside
+                  // interaction.
+                  if (calendarOpen) {
+                    event.preventDefault();
+                  }
+                }}
+                className={
+                  "z-[100] !w-fit max-w-[calc(100vw-2rem)] " +
+                  "gap-0 rounded-2xl border " +
+                  "border-brand-olive/25 !bg-white " +
+                  "p-1.5 text-brand-ink shadow-xl"
+                }
+              >
+                <Calendar
+                  mode="single"
+                  selected={departureDate}
+                  month={calendarMonth}
+                  onMonthChange={setCalendarMonth}
+                  onSelect={(date) => {
+                    setDepartureDate(date);
+
+                    if (date) {
+                      setCalendarMonth(date);
+                      setCalendarOpen(false);
+                      setError(null);
+                    }
+                  }}
+                  showOutsideDays
+                  captionLayout="label"
+                  buttonVariant="ghost"
+                  className={
+                    "rounded-xl !bg-white p-2 text-brand-ink " +
+                    "[--cell-size:2rem] " +
+                    "[--cell-radius:0.5rem]"
+                  }
+                  classNames={{
+                    root: "w-fit",
+
+                    months: "relative flex flex-col gap-2",
+
+                    month: "flex w-full flex-col gap-2",
+
+                    month_caption:
+                      "flex h-8 w-full items-center justify-center px-9",
+
+                    caption_label: "text-sm font-bold text-brand-ink",
+
+                    nav: "absolute inset-x-0 top-0 flex w-full items-center justify-between",
+
+                    button_previous:
+                      "flex h-8 w-8 cursor-pointer items-center justify-center " +
+                      "rounded-lg text-brand-olive " +
+                      "hover:!bg-brand-gold/30 " +
+                      "hover:!text-brand-ink",
+
+                    button_next:
+                      "flex h-8 w-8 cursor-pointer items-center justify-center " +
+                      "rounded-lg text-brand-olive " +
+                      "hover:!bg-brand-gold/30 " +
+                      "hover:!text-brand-ink",
+
+                    weekdays: "flex",
+
+                    weekday:
+                      "flex-1 text-center text-xs font-semibold " +
+                      "text-muted-foreground",
+
+                    week: "mt-1 flex w-full",
+
+                    today:
+                      "rounded-lg bg-brand-cream " +
+                      "font-semibold text-brand-orange",
+
+                    outside: "text-muted-foreground/50",
+
+                    day:
+                      "group/day relative aspect-square h-full w-full " +
+                      "rounded-lg p-0 text-center",
+
+                    selected: "rounded-lg bg-brand-gold text-brand-ink",
+                  }}
+                  components={{
+                    DayButton: (props) => (
+                      <CalendarDayButton
+                        {...props}
+                        className={
+                          "cursor-pointer rounded-lg text-sm " +
+                          "hover:!bg-brand-gold/30 " +
+                          "hover:!text-brand-ink " +
+                          "data-[selected-single=true]:!bg-brand-gold " +
+                          "data-[selected-single=true]:!text-brand-ink " +
+                          "data-[selected-single=true]:font-bold"
+                        }
+                      />
+                    ),
+                  }}
+                />
+
+                {/* ====================================== */}
+                {/* COMPACT CALENDAR FOOTER */}
+                {/* ====================================== */}
+
+                <div className="flex items-center justify-between gap-2 border-t border-brand-olive/15 px-2 py-1.5">
+                  {/* Clear */}
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => {
+                      setDepartureDate(undefined);
+                      setError(null);
+                      setCalendarOpen(false);
+                    }}
+                    className={
+                      "cursor-pointer rounded-lg px-2 py-1.5 text-xs " +
+                      "font-medium text-muted-foreground " +
+                      "transition-colors " +
+                      "hover:bg-brand-gold/20 " +
+                      "hover:text-brand-ink"
+                    }
+                  >
+                    Clear
+                  </button>
+
+                  {/* Today */}
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => {
+                      const today = new Date();
+
+                      setDepartureDate(today);
+                      setCalendarMonth(today);
+                      setCalendarOpen(false);
+                      setError(null);
+                    }}
+                    className={
+                      "cursor-pointer rounded-lg px-2 py-1.5 text-xs " +
+                      "font-semibold text-brand-orange " +
+                      "transition-colors " +
+                      "hover:bg-brand-gold/20"
+                    }
+                  >
+                    Today
+                  </button>
+                </div>
+              </PopoverContent>
+            </Popover>
           </div>
 
           {/* ====================================== */}
-          {/* ACTIVITY TIME */}
+          {/* AUTOMATIC LOOKUP NOTICE */}
           {/* ====================================== */}
 
-          <div
-            ref={timeFieldRef}
-            className={
-              focusTime
-                ? "rounded-xl border border-brand-orange/40 bg-brand-gold/15 p-3"
-                : ""
-            }
-          >
-            <label htmlFor={`time-${location.id}`} className={labelClassName}>
-              <Clock3 className="h-4 w-4 text-brand-orange" />
-              Activity Time
-              <span className="font-normal text-muted-foreground">
-                (optional)
-              </span>
-            </label>
+          <div className="rounded-xl border border-brand-olive/20 bg-white p-4">
+            <div className="flex items-start gap-3">
+              <Plane className="mt-0.5 h-5 w-5 shrink-0 text-brand-orange" />
 
-            <TimePicker
-              key={`${location.id}-${location.startTime ?? ""}`}
-              id={`time-${location.id}`}
-              name="startTime"
-              defaultValue={location.startTime ?? ""}
-              disabled={isPending}
-            />
-
-            {focusTime && (
-              <p className="mt-2 text-xs leading-relaxed text-brand-ink/70">
-                Choose a time that matches your requested position. Your
-                original drag will be completed after you save.
+              <p className="text-sm leading-relaxed text-brand-ink">
+                Flight details will be automatically updated using AirLabs when
+                you save.
               </p>
-            )}
-          </div>
-
-          {/* ====================================== */}
-          {/* NOTES */}
-          {/* ====================================== */}
-
-          <div>
-            <label htmlFor={`notes-${location.id}`} className={labelClassName}>
-              <NotebookPen className="h-4 w-4 text-brand-orange" />
-              Note
-              <span className="font-normal text-muted-foreground">
-                (optional)
-              </span>
-            </label>
-
-            <textarea
-              id={`notes-${location.id}`}
-              name="notes"
-              rows={4}
-              maxLength={2000}
-              defaultValue={location.notes ?? ""}
-              disabled={isPending}
-              placeholder="Add notes, reservations, or reminders..."
-              className={`${inputClassName} resize-none py-3`}
-            />
+            </div>
           </div>
 
           {/* ====================================== */}
@@ -461,7 +523,6 @@ export default function EditLocationDialog({
               className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-
               <span>{error}</span>
             </div>
           )}
@@ -497,7 +558,8 @@ export default function EditLocationDialog({
               className="h-10 gap-2 rounded-lg !bg-brand-orange px-5 font-semibold !text-white shadow-md transition-colors hover:!bg-brand-orange/80"
             >
               <Save className="h-4 w-4" />
-              {isPending ? "Saving..." : "Save"}
+
+              {isPending ? "Updating..." : "Save"}
             </Button>
           </DialogFooter>
         </form>
