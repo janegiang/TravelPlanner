@@ -126,20 +126,35 @@ Open [the Trip Planner website](https://travel-planner-sand-theta.vercel.app) in
 ## How to Use
 
 1. **Sign In**
+
    Open the website and sign in using your GitHub account.
+
 2. **Create a Trip**
+
    Enter your trip name, description, travel dates, and an optional cover image.
+
 3. **Add Flight Information**
+
    Enter your flight number and departure date to retrieve flight details and track its status.
+
 4. **Save Locations**
+
    Search for places you want to visit and add them to your trip with optional times and notes.
+
 5. **Build Your Itinerary**
+
    Assign locations to different trip days and organize your daily activities using drag-and-drop.
+
 6. **Explore the Map**
+
    View your saved locations on an interactive map.
+
 7. **Create More Trips**
+
    Repeat the trip creation and planning process to organize additional trips.
+
 8. **Manage Your Trips**
+
    Return to your dashboard at any time to view, search, sort, or update your saved trips.
 
 ## Technologies Used
