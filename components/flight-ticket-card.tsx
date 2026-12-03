@@ -5,8 +5,6 @@ import {
   CalendarDays,
   Clock3,
   DoorOpen,
-  MoreHorizontal,
-  Pencil,
   Plane,
   RefreshCw,
   Trash2,
@@ -16,20 +14,12 @@ import type { Flight } from "@/app/generated/prisma/client";
 
 import { Button } from "@/components/ui/button";
 
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-
 // ======================================
 // TYPES
 // ======================================
 
 interface FlightTicketCardProps {
   flight: Flight;
-  onEdit: (flight: Flight) => void;
   onDelete: (flight: Flight) => void;
   onRefresh?: (flight: Flight) => void;
   isRefreshing?: boolean;
@@ -228,7 +218,6 @@ const headerActionButtonClass =
 
 export default function FlightTicketCard({
   flight,
-  onEdit,
   onDelete,
   onRefresh,
   isRefreshing = false,
@@ -292,60 +281,19 @@ export default function FlightTicketCard({
               />
             </Button>
 
-            {/* ====================================== */}
-            {/* MORE ACTIONS MENU */}
-            {/* ====================================== */}
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  disabled={isRefreshing}
-                  aria-label={`Actions for flight ${flight.flightNumber}`}
-                  className={`${headerActionButtonClass} text-brand-ink`}
-                >
-                  <MoreHorizontal className="h-5 w-5" />
-                </Button>
-              </DropdownMenuTrigger>
-
-              <DropdownMenuContent
-                align="end"
-                sideOffset={6}
-                className="w-44 rounded-xl border border-border !bg-white p-1.5 shadow-lg"
-              >
-                {/* Edit Flight */}
-                <DropdownMenuItem
-                  onSelect={() => onEdit(flight)}
-                  className={
-                    "flex cursor-pointer items-center gap-2 " +
-                    "rounded-lg px-3 py-2.5 text-sm " +
-                    "text-brand-ink " +
-                    "focus:!bg-brand-gold " +
-                    "focus:!text-brand-ink"
-                  }
-                >
-                  <Pencil className="h-4 w-4" />
-                  Edit Flight
-                </DropdownMenuItem>
-
-                {/* Delete Flight */}
-                <DropdownMenuItem
-                  onSelect={() => onDelete(flight)}
-                  className={
-                    "flex cursor-pointer items-center gap-2 " +
-                    "rounded-lg px-3 py-2.5 text-sm " +
-                    "text-destructive " +
-                    "focus:!bg-brand-gold " +
-                    "focus:!text-destructive"
-                  }
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete Flight
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {/* Delete Button */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={isRefreshing}
+              onClick={() => onDelete(flight)}
+              aria-label={`Delete flight ${flight.flightNumber}`}
+              title="Delete flight"
+              className={`${headerActionButtonClass} text-destructive`}
+            >
+              <Trash2 className="h-5 w-5 text-destructive/75" />
+            </Button>
           </div>
         </div>
       </div>
