@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import Map from "@/components/map";
 
 import {
   AlertTriangle,
@@ -650,7 +651,9 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
                   <div className="mt-5 flex min-h-[265px] flex-1 flex-col overflow-hidden rounded-2xl border border-gray-200 !bg-background shadow-sm">
                     {/* MAP PREVIEW */}
                     <div className="relative min-h-[160px] flex-1">
-                      <div className="absolute inset-0"></div>
+                      <div className="absolute inset-0">
+                        <Map itineraries={trip.locations} />
+                      </div>
                     </div>
 
                     {/* MAP FOOTER */}
@@ -901,7 +904,9 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
                 </p>
               </div>
 
-              <div className="h-[500px] overflow-hidden rounded-xl border border-gray-200 shadow-sm"></div>
+              <div className="h-[500px] overflow-hidden rounded-xl border border-gray-200 shadow-sm">
+                <Map itineraries={trip.locations} />
+              </div>
 
               {trip.locations.length === 0 && (
                 <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 p-6 text-center">
