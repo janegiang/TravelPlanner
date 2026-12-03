@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import {
@@ -29,12 +29,12 @@ import { formatTripDate, getTripDuration } from "@/lib/trip-dates";
 import { refreshFlight } from "@/lib/actions/refresh-flight";
 
 import TripHeader from "@/components/trip-header";
+import TripStats from "@/components/trip-stats";
 import TripActivityPreview from "@/components/trip-activity-preview";
 import Map from "@/components/map";
 import SortableItinerary from "@/components/sortable-itinerary";
 
 import FlightTicketCard from "@/components/flight-ticket-card";
-import EditFlightDialog from "@/components/edit-flight-dialog";
 import DeleteFlightDialog from "@/components/delete-flight-dialog";
 
 // ======================================
@@ -135,15 +135,6 @@ function getTripCountdown(startDate: Date, endDate: Date): string {
 // ======================================
 // MAIN TRIP DETAIL COMPONENT
 // ======================================
-const subscribe = () => () => {};
-
-function useIsClient() {
-  return useSyncExternalStore(
-    subscribe,
-    () => true,
-    () => false,
-  );
-}
 
 export default function TripDetailClient({ trip }: TripDetailClientProps) {
   const router = useRouter();
@@ -156,11 +147,9 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
 
   const requestedTab = searchParams.get("tab");
 
-  const initialTab: TripTab = isTripTab(requestedTab)
+  const activeTab: TripTab = isTripTab(requestedTab)
     ? requestedTab
     : "overview";
-
-  const activeTab: TripTab = initialTab;
 
   const newLocationId = searchParams.get("locationId");
 
@@ -170,17 +159,14 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
 
   const tripDuration = getTripDuration(trip.startDate, trip.endDate);
 
-  const isClient = useIsClient();
-
-  const tripCountdown = isClient
-    ? getTripCountdown(trip.startDate, trip.endDate)
-    : "—";
+  // ======================================
+  // TRIP COUNTDOWN STATE
+  // ======================================
+  const tripCountdown = getTripCountdown(trip.startDate, trip.endDate);
 
   // ======================================
   // FLIGHT MANAGEMENT STATE
   // ======================================
-
-  const [editingFlightId, setEditingFlightId] = useState<string | null>(null);
 
   const [deletingFlightId, setDeletingFlightId] = useState<string | null>(null);
 
@@ -199,9 +185,6 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
   // ======================================
   // SELECTED FLIGHTS
   // ======================================
-
-  const editingFlight =
-    trip.flights.find((flight) => flight.id === editingFlightId) ?? null;
 
   const deletingFlight =
     trip.flights.find((flight) => flight.id === deletingFlightId) ?? null;
@@ -437,21 +420,10 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
   }, [activeTab, restoreFlightScroll, trip.id, trip.flights]);
 
   // ======================================
-  // EDIT FLIGHT
-  // ======================================
-
-  function handleEditFlight(flight: Flight) {
-    setDeletingFlightId(null);
-    setRefreshError(null);
-    setEditingFlightId(flight.id);
-  }
-
-  // ======================================
   // DELETE FLIGHT
   // ======================================
 
   function handleDeleteFlight(flight: Flight) {
-    setEditingFlightId(null);
     setRefreshError(null);
     setDeletingFlightId(flight.id);
   }
@@ -679,7 +651,6 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
                     {/* MAP PREVIEW */}
                     <div className="relative min-h-[160px] flex-1">
                       <div className="absolute inset-0"></div>
-                      <Map itineraries={trip.locations} />
                     </div>
 
                     {/* MAP FOOTER */}
@@ -827,7 +798,6 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
                       <FlightTicketCard
                         key={flight.id}
                         flight={flight}
-                        onEdit={handleEditFlight}
                         onDelete={handleDeleteFlight}
                         onRefresh={handleRefreshFlight}
                         isRefreshing={refreshingFlightId === flight.id}
@@ -931,9 +901,7 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
                 </p>
               </div>
 
-              <div className="h-[500px] overflow-hidden rounded-xl border border-gray-200 shadow-sm">
-                <Map itineraries={trip.locations} />
-              </div>
+              <div className="h-[500px] overflow-hidden rounded-xl border border-gray-200 shadow-sm"></div>
 
               {trip.locations.length === 0 && (
                 <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 p-6 text-center">
@@ -955,24 +923,6 @@ export default function TripDetailClient({ trip }: TripDetailClientProps) {
             </TabsContent>
           </Tabs>
         </div>
-
-        {/* ====================================== */}
-        {/* EDIT FLIGHT DIALOG */}
-        {/* ====================================== */}
-
-        {editingFlight && (
-          <EditFlightDialog
-            key={editingFlight.id}
-            flight={editingFlight}
-            tripId={trip.id}
-            open={editingFlightId !== null}
-            onOpenChange={(nextOpen) => {
-              if (!nextOpen) {
-                setEditingFlightId(null);
-              }
-            }}
-          />
-        )}
 
         {/* ====================================== */}
         {/* DELETE FLIGHT DIALOG */}
