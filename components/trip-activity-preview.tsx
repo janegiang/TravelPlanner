@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, ListOrdered, MapPin, Plus } from "lucide-react";
+import { ArrowRight, MapPin, Plus } from "lucide-react";
 
 import type { Location } from "@/app/generated/prisma/client";
 

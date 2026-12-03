@@ -29,9 +29,9 @@ import { formatTripDate, getTripDuration } from "@/lib/trip-dates";
 import { refreshFlight } from "@/lib/actions/refresh-flight";
 
 import TripHeader from "@/components/trip-header";
-import TripStats from "@/components/trip-stats";
+
 import TripActivityPreview from "@/components/trip-activity-preview";
-import Map from "@/components/map";
+
 import SortableItinerary from "@/components/sortable-itinerary";
 
 import FlightTicketCard from "@/components/flight-ticket-card";
