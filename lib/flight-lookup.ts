@@ -60,6 +60,7 @@ interface AirLabsFlight {
 
   dep_time_ts?: number | null;
   dep_estimated_ts?: number | null;
+  dep_actual_ts?: number | null;
 
   dep_estimated?: string | null;
   arr_estimated?: string | null;
@@ -97,6 +98,8 @@ interface AirLabsResponse {
 // ======================================
 
 const AIRLABS_API_URL = "https://airlabs.co/api/v9/flight";
+
+const AIRLABS_SCHEDULES_API_URL = "https://airlabs.co/api/v9/schedules";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -148,14 +151,6 @@ export function validateFlightDate(date: string): string {
 // DATE AND TIME HELPERS
 // ======================================
 
-/**
- * AirLabs returns local airport times:
- *
- * "2026-11-25 10:30"
- *
- * Preserve these values without converting
- * them into the user's timezone.
- */
 function parseAirLabsDateTime(value: string | null | undefined): {
   date: string | null;
   time: string | null;
@@ -183,6 +178,18 @@ function parseAirLabsDateTime(value: string | null | undefined): {
   };
 }
 
+function toComparableDateTime(value: string | null | undefined): string | null {
+  const parsed = parseAirLabsDateTime(value);
+
+  if (!parsed.date || !parsed.time) return null;
+
+  return `${parsed.date}T${parsed.time}`;
+}
+
+function toValidUnixSeconds(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 // ======================================
 // FALLBACK FLIGHT
 // ======================================
@@ -191,6 +198,10 @@ function createFallbackFlight(
   flightNumber: string,
   departureDate: string,
 ): FlightLookupResult {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+
+  const isPastDate = departureDate < todayUtc;
+
   return {
     flightNumber,
     airline: "Scheduled Flight",
@@ -210,7 +221,7 @@ function createFallbackFlight(
 
     // No matching AirLabs flight was found.
     // Its arrival time cannot be verified.
-    status: "unknown",
+    status: isPastDate ? "completed" : "scheduled",
   };
 }
 
