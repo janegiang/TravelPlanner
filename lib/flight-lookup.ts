@@ -99,8 +99,6 @@ interface AirLabsResponse {
 
 const AIRLABS_API_URL = "https://airlabs.co/api/v9/flight";
 
-const AIRLABS_SCHEDULES_API_URL = "https://airlabs.co/api/v9/schedules";
-
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -176,18 +174,6 @@ function parseAirLabsDateTime(value: string | null | undefined): {
     date,
     time,
   };
-}
-
-function toComparableDateTime(value: string | null | undefined): string | null {
-  const parsed = parseAirLabsDateTime(value);
-
-  if (!parsed.date || !parsed.time) return null;
-
-  return `${parsed.date}T${parsed.time}`;
-}
-
-function toValidUnixSeconds(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 // ======================================

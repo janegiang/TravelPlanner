@@ -532,7 +532,6 @@ export default function EditTripForm({ trip }: EditTripFormProps) {
                       disabled={isPending}
                       aria-label="Choose end date"
                       aria-expanded={endOpen}
-                      aria-invalid={Boolean(dateError)}
                       aria-describedby={dateError ? "date-error" : undefined}
                       className={dateTriggerStyle}
                     >
