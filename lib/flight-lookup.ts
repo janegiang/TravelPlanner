@@ -4,38 +4,36 @@ import "server-only";
 // TYPES
 // ======================================
 
+export type FlightStatus =
+  | "completed"
+  | "scheduled"
+  | "on-time"
+  | "delay"
+  | "early"
+  | "cancelled"
+  | "en-route"
+  | "landed";
+
 export interface FlightLookupResult {
   flightNumber: string;
   airline: string;
+
   departureAirport: string;
   departureDate: string;
   departureTime: string | null;
-
-  // Departure terminal and gate
   departureTerminal: string | null;
   departureGate: string | null;
 
   arrivalAirport: string;
   arrivalDate: string | null;
   arrivalTime: string | null;
-
-  // Arrival terminal and gate
   arrivalTerminal: string | null;
   arrivalGate: string | null;
 
-  status: string;
+  status: FlightStatus;
 }
 
 export interface FlightLookupOptions {
-  /**
-   * true:
-   * Return placeholder information when AirLabs
-   * cannot find the requested flight.
-   *
-   * false:
-   * Throw an error when no matching flight exists.
-   * Use false for Edit Flight and Refresh Flight.
-   */
   allowFallback?: boolean;
 }
 
@@ -47,11 +45,9 @@ interface AirLabsFlight {
   dep_iata?: string | null;
   arr_iata?: string | null;
 
-  // Departure terminal and gate
   dep_terminal?: string | null;
   dep_gate?: string | null;
 
-  // Arrival terminal and gate
   arr_terminal?: string | null;
   arr_gate?: string | null;
 
@@ -59,25 +55,25 @@ interface AirLabsFlight {
   arr_time?: string | null;
 
   dep_time_ts?: number | null;
-  dep_estimated_ts?: number | null;
-  dep_actual_ts?: number | null;
+  arr_time_ts?: number | null;
+
+  dep_time_utc?: string | null;
+  arr_time_utc?: string | null;
 
   dep_estimated?: string | null;
+  dep_estimated_ts?: number | null;
+
+  dep_estimate?: string | null;
+  dep_estimate_ts?: number | null;
+
   arr_estimated?: string | null;
-
-  // Actual departure and arrival information.
-  dep_actual?: string | null;
-  arr_actual?: string | null;
-
-  // Arrival timestamps in Unix seconds.
-  arr_time_ts?: number | null;
   arr_estimated_ts?: number | null;
 
-  // Actual arrival timestamp.
-  arr_actual_ts?: number | null;
+  dep_actual?: string | null;
+  dep_actual_ts?: number | null;
 
-  dep_delayed?: number | null;
-  arr_delayed?: number | null;
+  arr_actual?: string | null;
+  arr_actual_ts?: number | null;
 
   status?: string | null;
 }
@@ -97,13 +93,20 @@ interface AirLabsResponse {
 // CONSTANTS
 // ======================================
 
-const AIRLABS_API_URL = "https://airlabs.co/api/v9/flight";
+const AIRLABS_FLIGHT_API_URL = "https://airlabs.co/api/v9/flight";
+
+const AIRLABS_SCHEDULES_API_URL = "https://airlabs.co/api/v9/schedules";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const REQUEST_TIMEOUT_MS = 15000;
+
+const HOUR_SECONDS = 60 * 60;
+const DAY_SECONDS = 24 * HOUR_SECONDS;
+
+const SCHEDULED_THRESHOLD = 10 * HOUR_SECONDS;
+const COMPLETED_THRESHOLD = 24 * DAY_SECONDS;
 
 // ======================================
 // VALIDATION
@@ -160,9 +163,7 @@ function parseAirLabsDateTime(value: string | null | undefined): {
     };
   }
 
-  const trimmed = value.trim();
-
-  const [datePart, timePart] = trimmed.split(/[T ]/);
+  const [datePart, timePart] = value.trim().split(/[T ]/);
 
   const date = datePart && DATE_PATTERN.test(datePart) ? datePart : null;
 
@@ -176,164 +177,181 @@ function parseAirLabsDateTime(value: string | null | undefined): {
   };
 }
 
-// ======================================
-// FALLBACK FLIGHT
-// ======================================
+function toComparableDateTime(value: string | null | undefined): string | null {
+  const parsed = parseAirLabsDateTime(value);
 
-function createFallbackFlight(
-  flightNumber: string,
-  departureDate: string,
-): FlightLookupResult {
-  const todayUtc = new Date().toISOString().slice(0, 10);
+  if (!parsed.date || !parsed.time) {
+    return null;
+  }
 
-  const isPastDate = departureDate < todayUtc;
+  return `${parsed.date}T${parsed.time}`;
+}
 
-  return {
-    flightNumber,
-    airline: "Scheduled Flight",
-    departureAirport: "TBD",
-    departureDate,
-    departureTime: null,
+function toValidUnixSeconds(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : null;
+}
 
-    departureTerminal: null,
-    departureGate: null,
+function parseUtcTimestamp(value: string | null | undefined): number | null {
+  const parsed = toComparableDateTime(value);
 
-    arrivalAirport: "TBD",
-    arrivalDate: null,
-    arrivalTime: null,
+  if (!parsed) {
+    return null;
+  }
 
-    arrivalTerminal: null,
-    arrivalGate: null,
+  const timestamp = Date.parse(`${parsed}:00Z`);
 
-    // No matching AirLabs flight was found.
-    // Its arrival time cannot be verified.
-    status: isPastDate ? "completed" : "scheduled",
-  };
+  return Number.isFinite(timestamp) ? timestamp / 1000 : null;
+}
+
+function getDepartureTimestamp(flight: AirLabsFlight): number | null {
+  return (
+    toValidUnixSeconds(flight.dep_time_ts) ??
+    parseUtcTimestamp(flight.dep_time_utc)
+  );
+}
+
+function getArrivalTimestamp(flight: AirLabsFlight): number | null {
+  return (
+    toValidUnixSeconds(flight.arr_actual_ts) ??
+    toValidUnixSeconds(flight.arr_estimated_ts) ??
+    toValidUnixSeconds(flight.arr_time_ts) ??
+    parseUtcTimestamp(flight.arr_time_utc)
+  );
+}
+
+function getDateDifference(
+  requestedDate: string,
+  returnedDate: string,
+): number {
+  const requested = Date.parse(`${requestedDate}T00:00:00Z`);
+  const returned = Date.parse(`${returnedDate}T00:00:00Z`);
+
+  return (requested - returned) / 1000;
 }
 
 // ======================================
 // FLIGHT STATUS
 // ======================================
 
-function calculateFlightStatus(flight: AirLabsFlight): string {
-  const apiStatus = flight.status?.trim().toLowerCase() ?? "";
+function calculateFlightStatus(
+  flight: AirLabsFlight,
+  requestedDate: string,
+): FlightStatus {
+  const now = Math.floor(Date.now() / 1000);
 
-  // ======================================
-  // 1. PRESERVE CANCELLED AND DIVERTED
-  // ======================================
+  const returnedDate = parseAirLabsDateTime(flight.dep_time).date;
 
-  if (apiStatus === "cancelled" || apiStatus === "canceled") {
+  const departureTimestamp = getDepartureTimestamp(flight);
+  const arrivalTimestamp = getArrivalTimestamp(flight);
+
+  const isSameDate = returnedDate === requestedDate;
+
+  // --------------------------------------
+  // Different flight occurrence
+  // --------------------------------------
+
+  if (!isSameDate) {
+    if (returnedDate) {
+      const dateDifference = getDateDifference(requestedDate, returnedDate);
+
+      // Approximate the requested occurrence using
+      // the returned flight's schedule.
+      const projectedArrival =
+        arrivalTimestamp !== null ? arrivalTimestamp + dateDifference : null;
+
+      if (
+        projectedArrival !== null &&
+        now > projectedArrival + COMPLETED_THRESHOLD
+      ) {
+        return "completed";
+      }
+    }
+
+    // Do not apply live status or details from
+    // another departure date.
+    return "scheduled";
+  }
+
+  // --------------------------------------
+  // 1. Completed
+  // --------------------------------------
+
+  if (
+    arrivalTimestamp !== null &&
+    now > arrivalTimestamp + COMPLETED_THRESHOLD
+  ) {
+    return "completed";
+  }
+
+  // --------------------------------------
+  // 2. Scheduled
+  // --------------------------------------
+
+  if (
+    departureTimestamp !== null &&
+    departureTimestamp - now > SCHEDULED_THRESHOLD
+  ) {
+    return "scheduled";
+  }
+
+  const apiStatus = flight.status
+    ?.trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+
+  // --------------------------------------
+  // 3. Cancelled
+  // --------------------------------------
+
+  if (
+    apiStatus === "cancel" ||
+    apiStatus === "cancelled" ||
+    apiStatus === "canceled"
+  ) {
     return "cancelled";
   }
 
-  if (apiStatus === "diverted") {
-    return "diverted";
-  }
-
-  // ======================================
-  // 2. CHECK ARRIVAL TIMESTAMPS
-  // ======================================
-
-  const nowUnixSeconds = Math.floor(Date.now() / 1000);
-
-  const actualArrivalTimestamp = flight.arr_actual_ts ?? null;
-
-  const scheduledArrivalTimestamp = flight.arr_time_ts ?? null;
-
-  const estimatedArrivalTimestamp = flight.arr_estimated_ts ?? null;
-
-  const expectedArrivalTimestamp =
-    estimatedArrivalTimestamp !== null &&
-    Number.isFinite(estimatedArrivalTimestamp)
-      ? estimatedArrivalTimestamp
-      : scheduledArrivalTimestamp;
-
-  // ======================================
-  // 3. CHECK COMPLETED FLIGHT
-  // ======================================
-
-  // If AirLabs confirms actual arrival,
-  // mark the flight Completed.
-  //
-  // Otherwise, compare the expected arrival
-  // timestamp with the current server time.
-  //
-  // This runs during Add Flight, so the
-  // flight is saved as Completed immediately
-  // when its arrival time has passed.
+  // --------------------------------------
+  // 4. Landed
+  // --------------------------------------
 
   if (
-    flight.arr_actual ||
-    (actualArrivalTimestamp !== null &&
-      Number.isFinite(actualArrivalTimestamp) &&
-      nowUnixSeconds >= actualArrivalTimestamp)
+    apiStatus === "landed" ||
+    Boolean(flight.arr_actual?.trim()) ||
+    toValidUnixSeconds(flight.arr_actual_ts) !== null
   ) {
-    return "completed";
-  }
-
-  if (
-    expectedArrivalTimestamp !== null &&
-    Number.isFinite(expectedArrivalTimestamp) &&
-    nowUnixSeconds >= expectedArrivalTimestamp
-  ) {
-    return "completed";
-  }
-
-  // ======================================
-  // 4. PRESERVE LANDED STATUS
-  // ======================================
-
-  if (apiStatus === "landed") {
     return "landed";
   }
 
-  // ======================================
-  // 5. CHECK CONFIRMED DEPARTURE
-  // ======================================
+  // --------------------------------------
+  // 5. En Route
+  // --------------------------------------
 
-  if (flight.dep_actual || apiStatus === "en-route" || apiStatus === "active") {
+  if (
+    apiStatus === "en-route" ||
+    apiStatus === "enroute" ||
+    apiStatus === "active"
+  ) {
     return "en-route";
   }
 
-  // ======================================
-  // 6. CHECK SCHEDULED DEPARTURE
-  // ======================================
-
-  const departureTimestamp = flight.dep_time_ts ?? null;
-
-  const estimatedTimestamp = flight.dep_estimated_ts ?? null;
-
-  if (departureTimestamp === null || !Number.isFinite(departureTimestamp)) {
+  // Without a reliable departure timestamp,
+  // the 10-hour window cannot be verified.
+  if (departureTimestamp === null) {
     return "scheduled";
   }
 
-  const hoursUntilDeparture = (departureTimestamp - nowUnixSeconds) / 3600;
+  // --------------------------------------
+  // 6. Delay / 7. Early
+  // --------------------------------------
 
-  // ======================================
-  // 7. FLIGHTS MORE THAN 10 HOURS AWAY
-  // ======================================
+  const estimatedTimestamp =
+    toValidUnixSeconds(flight.dep_estimated_ts) ??
+    toValidUnixSeconds(flight.dep_estimate_ts);
 
-  if (hoursUntilDeparture > 10) {
-    return "scheduled";
-  }
-
-  // ======================================
-  // 8. CHECK DELAY INFORMATION
-  // ======================================
-
-  if (
-    typeof flight.dep_delayed === "number" &&
-    Number.isFinite(flight.dep_delayed) &&
-    flight.dep_delayed > 0
-  ) {
-    return "delay";
-  }
-
-  // ======================================
-  // 9. COMPARE ESTIMATED DEPARTURE
-  // ======================================
-
-  if (estimatedTimestamp !== null && Number.isFinite(estimatedTimestamp)) {
+  if (estimatedTimestamp !== null) {
     if (estimatedTimestamp > departureTimestamp) {
       return "delay";
     }
@@ -341,35 +359,27 @@ function calculateFlightStatus(flight: AirLabsFlight): string {
     if (estimatedTimestamp < departureTimestamp) {
       return "early";
     }
+  } else {
+    const scheduledDeparture = toComparableDateTime(flight.dep_time);
 
-    return "on-time";
-  }
+    const estimatedDeparture = toComparableDateTime(
+      flight.dep_estimated ?? flight.dep_estimate,
+    );
 
-  // ======================================
-  // 10. COMPARE LOCAL ESTIMATED TIME
-  // ======================================
+    if (scheduledDeparture && estimatedDeparture) {
+      if (estimatedDeparture > scheduledDeparture) {
+        return "delay";
+      }
 
-  const scheduled = parseAirLabsDateTime(flight.dep_time);
-
-  const estimated = parseAirLabsDateTime(flight.dep_estimated);
-
-  if (scheduled.date && scheduled.time && estimated.date && estimated.time) {
-    const scheduledValue = `${scheduled.date}T${scheduled.time}`;
-
-    const estimatedValue = `${estimated.date}T${estimated.time}`;
-
-    if (estimatedValue > scheduledValue) {
-      return "delay";
-    }
-
-    if (estimatedValue < scheduledValue) {
-      return "early";
+      if (estimatedDeparture < scheduledDeparture) {
+        return "early";
+      }
     }
   }
 
-  // ======================================
-  // 11. DEFAULT STATUS WITHIN 10 HOURS
-  // ======================================
+  // --------------------------------------
+  // 8. On Time
+  // --------------------------------------
 
   return "on-time";
 }
@@ -378,87 +388,94 @@ function calculateFlightStatus(flight: AirLabsFlight): string {
 // MATCH FLIGHT
 // ======================================
 
-/**
- * Match both:
- *
- * 1. Flight number
- * 2. Local departure date
- *
- * Never use information from a different
- * departure date.
- */
 function findMatchingFlight(
   flights: AirLabsFlight[],
   requestedFlightNumber: string,
   requestedDate: string,
 ): AirLabsFlight | null {
-  const normalizedRequested = normalizeFlightNumber(requestedFlightNumber);
-
-  for (const flight of flights) {
+  const matchingFlights = flights.filter((flight) => {
     const returnedNumber = flight.flight_iata
       ?.trim()
       .toUpperCase()
       .replace(/\s+/g, "");
 
-    if (returnedNumber !== normalizedRequested) {
-      continue;
-    }
+    return returnedNumber === requestedFlightNumber;
+  });
 
+  // Prioritize the exact departure date.
+  const exactMatch = matchingFlights.find((flight) => {
     const departure = parseAirLabsDateTime(flight.dep_time);
 
-    if (departure.date !== requestedDate) {
-      continue;
-    }
+    return departure.date === requestedDate;
+  });
 
-    return flight;
+  if (exactMatch) {
+    return exactMatch;
   }
 
-  return null;
+  // Otherwise, select the closest available occurrence
+  // for reference airline and airport information.
+  return (
+    matchingFlights
+      .map((flight) => {
+        const date = parseAirLabsDateTime(flight.dep_time).date;
+
+        return {
+          flight,
+          difference: date
+            ? Math.abs(getDateDifference(requestedDate, date))
+            : Infinity,
+        };
+      })
+      .sort((a, b) => a.difference - b.difference)[0]?.flight ?? null
+  );
 }
 
 // ======================================
-// SHARED AIRLABS LOOKUP
+// FALLBACK FLIGHT
 // ======================================
 
-export async function lookupFlight(
+function createFallbackFlight(
   flightNumber: string,
   departureDate: string,
-  options: FlightLookupOptions = {},
-): Promise<FlightLookupResult> {
-  // ======================================
-  // 1. NORMALIZE INPUT
-  // ======================================
+): FlightLookupResult {
+  return {
+    flightNumber,
+    airline: "Unknown Airline",
 
-  const normalizedFlightNumber = normalizeFlightNumber(flightNumber);
+    departureAirport: "TBD",
+    departureDate,
+    departureTime: null,
+    departureTerminal: null,
+    departureGate: null,
 
-  const normalizedDate = validateFlightDate(departureDate);
+    arrivalAirport: "TBD",
+    arrivalDate: null,
+    arrivalTime: null,
+    arrivalTerminal: null,
+    arrivalGate: null,
 
-  const allowFallback = options.allowFallback ?? false;
+    // No arrival timestamp is available to confirm
+    // that the flight should be completed.
+    status: "scheduled",
+  };
+}
 
-  // ======================================
-  // 2. VERIFY API KEY
-  // ======================================
+// ======================================
+// AIRLABS FETCH HELPER
+// ======================================
 
-  const apiKey = process.env.AIRLABS_API_KEY;
-
-  if (!apiKey) {
-    throw new Error("AirLabs API key is missing.");
-  }
-
-  // ======================================
-  // 3. BUILD REQUEST
-  // ======================================
-
+async function fetchAirLabsEndpoint(
+  baseUrl: string,
+  flightNumber: string,
+  apiKey: string,
+): Promise<AirLabsFlight[]> {
   const params = new URLSearchParams({
-    flight_iata: normalizedFlightNumber,
+    flight_iata: flightNumber,
     api_key: apiKey,
   });
 
-  const url = `${AIRLABS_API_URL}?${params.toString()}`;
-
-  // ======================================
-  // 4. FETCH FLIGHT DATA
-  // ======================================
+  const url = `${baseUrl}?${params.toString()}`;
 
   let response: Response;
 
@@ -478,10 +495,6 @@ export async function lookupFlight(
     );
   }
 
-  // ======================================
-  // 5. PARSE RESPONSE
-  // ======================================
-
   let data: AirLabsResponse;
 
   try {
@@ -494,10 +507,6 @@ export async function lookupFlight(
     throw new Error("AirLabs returned an invalid response.");
   }
 
-  // ======================================
-  // 6. HANDLE AIRLABS ERRORS
-  // ======================================
-
   if (data.error) {
     const message =
       typeof data.error === "string" ? data.error : data.error.message;
@@ -509,76 +518,179 @@ export async function lookupFlight(
     );
   }
 
-  // ======================================
-  // 7. EXTRACT FLIGHTS
-  // ======================================
-
-  const flights = Array.isArray(data.response)
+  return Array.isArray(data.response)
     ? data.response
     : data.response
       ? [data.response]
       : [];
+}
 
-  // ======================================
-  // 8. FIND MATCHING FLIGHT
-  // ======================================
+// ======================================
+// FORMAT FLIGHT RESULT
+// ======================================
 
-  const matchingFlight = findMatchingFlight(
+function formatFlightResult(
+  flight: AirLabsFlight,
+  flightNumber: string,
+  departureDate: string,
+): FlightLookupResult {
+  const status = calculateFlightStatus(flight, departureDate);
+
+  const hideDetails =
+    status === "completed" || status === "scheduled" || status === "cancelled";
+
+  const departure = parseAirLabsDateTime(flight.dep_time);
+  const arrival = parseAirLabsDateTime(flight.arr_time);
+
+  const estimatedDeparture = parseAirLabsDateTime(
+    flight.dep_estimated ?? flight.dep_estimate,
+  );
+
+  // Use estimated departure time for Delay and Early.
+  const departureTime =
+    status === "delay" || status === "early"
+      ? estimatedDeparture.time
+      : departure.time;
+
+  return {
+    flightNumber,
+
+    airline:
+      flight.airline_name?.trim() ||
+      flight.airline_iata?.trim() ||
+      "Unknown Airline",
+
+    departureAirport: flight.dep_iata?.trim() || "TBD",
+
+    // Always preserve the user's selected date.
+    departureDate,
+
+    departureTime: hideDetails ? null : departureTime,
+
+    departureTerminal: hideDetails ? null : flight.dep_terminal?.trim() || null,
+
+    departureGate: hideDetails ? null : flight.dep_gate?.trim() || null,
+
+    arrivalAirport: flight.arr_iata?.trim() || "TBD",
+
+    arrivalDate: hideDetails ? null : arrival.date,
+
+    arrivalTime: hideDetails ? null : arrival.time,
+
+    arrivalTerminal: hideDetails ? null : flight.arr_terminal?.trim() || null,
+
+    arrivalGate: hideDetails ? null : flight.arr_gate?.trim() || null,
+
+    status,
+  };
+}
+
+// ======================================
+// SHARED AIRLABS LOOKUP
+// ======================================
+
+export async function lookupFlight(
+  flightNumber: string,
+  departureDate: string,
+  options: FlightLookupOptions = {},
+): Promise<FlightLookupResult> {
+  const normalizedFlightNumber = normalizeFlightNumber(flightNumber);
+
+  const normalizedDate = validateFlightDate(departureDate);
+
+  const allowFallback = options.allowFallback ?? false;
+
+  const apiKey = process.env.AIRLABS_API_KEY;
+
+  if (!apiKey) {
+    throw new Error("AirLabs API key is missing.");
+  }
+
+  const flights: AirLabsFlight[] = [];
+  let successfulRequests = 0;
+  let lookupError: unknown;
+
+  // --------------------------------------
+  // 1. Check live flight endpoint
+  // --------------------------------------
+
+  try {
+    const liveFlights = await fetchAirLabsEndpoint(
+      AIRLABS_FLIGHT_API_URL,
+      normalizedFlightNumber,
+      apiKey,
+    );
+
+    flights.push(...liveFlights);
+    successfulRequests++;
+  } catch (error) {
+    lookupError = error;
+  }
+
+  let matchingFlight = findMatchingFlight(
     flights,
     normalizedFlightNumber,
     normalizedDate,
   );
 
-  // ======================================
-  // 9. HANDLE MISSING FLIGHT
-  // ======================================
+  const hasExactMatch =
+    matchingFlight !== null &&
+    parseAirLabsDateTime(matchingFlight.dep_time).date === normalizedDate;
+
+  // --------------------------------------
+  // 2. Check schedules if no exact match
+  // --------------------------------------
+
+  if (!hasExactMatch) {
+    try {
+      const scheduledFlights = await fetchAirLabsEndpoint(
+        AIRLABS_SCHEDULES_API_URL,
+        normalizedFlightNumber,
+        apiKey,
+      );
+
+      flights.push(...scheduledFlights);
+      successfulRequests++;
+    } catch (error) {
+      lookupError = error;
+    }
+
+    matchingFlight = findMatchingFlight(
+      flights,
+      normalizedFlightNumber,
+      normalizedDate,
+    );
+  }
+
+  // --------------------------------------
+  // 3. Handle API failures
+  // --------------------------------------
+
+  if (successfulRequests === 0) {
+    throw lookupError instanceof Error
+      ? lookupError
+      : new Error("Flight lookup failed. Please try again.");
+  }
+
+  // --------------------------------------
+  // 4. Handle missing flight
+  // --------------------------------------
 
   if (!matchingFlight) {
     if (allowFallback) {
       return createFallbackFlight(normalizedFlightNumber, normalizedDate);
     }
 
-    throw new Error(
-      "No matching flight was found for this flight number and departure date.",
-    );
+    throw new Error("No matching flight was found for this flight number.");
   }
 
-  // ======================================
-  // 10. FORMAT MATCHED FLIGHT
-  // ======================================
+  // --------------------------------------
+  // 5. Return formatted flight
+  // --------------------------------------
 
-  const departure = parseAirLabsDateTime(matchingFlight.dep_time);
-
-  const arrival = parseAirLabsDateTime(matchingFlight.arr_time);
-
-  return {
-    flightNumber: normalizedFlightNumber,
-
-    airline:
-      matchingFlight.airline_name?.trim() ||
-      matchingFlight.airline_iata?.trim() ||
-      "Scheduled Flight",
-
-    departureAirport: matchingFlight.dep_iata?.trim() || "TBD",
-
-    departureDate: normalizedDate,
-
-    departureTime: departure.time,
-
-    departureTerminal: matchingFlight.dep_terminal?.trim() || null,
-
-    departureGate: matchingFlight.dep_gate?.trim() || null,
-
-    arrivalAirport: matchingFlight.arr_iata?.trim() || "TBD",
-
-    arrivalDate: arrival.date,
-
-    arrivalTime: arrival.time,
-
-    arrivalTerminal: matchingFlight.arr_terminal?.trim() || null,
-
-    arrivalGate: matchingFlight.arr_gate?.trim() || null,
-
-    status: calculateFlightStatus(matchingFlight),
-  };
+  return formatFlightResult(
+    matchingFlight,
+    normalizedFlightNumber,
+    normalizedDate,
+  );
 }

@@ -21,11 +21,12 @@ export async function addFlight(formData: FormData, tripId: string) {
   // ======================================
 
   const session = await auth();
-  const userId = session?.user?.id;
 
-  if (!userId) {
+  if (!session?.user?.id) {
     throw new Error("You must be signed in to add a flight.");
   }
+
+  const userId = session.user.id;
 
   // ======================================
   // 2. VALIDATE TRIP ID
@@ -54,11 +55,10 @@ export async function addFlight(formData: FormData, tripId: string) {
   }
 
   // ======================================
-  // 4. READ FORM VALUES
+  // 4. READ AND VALIDATE FORM VALUES
   // ======================================
 
   const rawFlightNumber = formData.get("flightNumber");
-
   const rawFlightDate = formData.get("userFlightDate");
 
   if (
@@ -68,16 +68,11 @@ export async function addFlight(formData: FormData, tripId: string) {
     throw new Error("Please enter a flight number and departure date.");
   }
 
-  // ======================================
-  // 5. VALIDATE INPUT
-  // ======================================
-
   const flightNumber = normalizeFlightNumber(rawFlightNumber);
-
   const departureDate = validateFlightDate(rawFlightDate);
 
   // ======================================
-  // 6. PREVENT DUPLICATE FLIGHTS
+  // 5. PREVENT DUPLICATE FLIGHTS
   // ======================================
 
   const existingFlight = await prisma.flight.findFirst({
@@ -99,47 +94,23 @@ export async function addFlight(formData: FormData, tripId: string) {
   }
 
   // ======================================
-  // 7. LOOK UP FLIGHT DETAILS
+  // 6. LOOK UP FLIGHT DETAILS
   // ======================================
 
-  // Preserve existing Add Flight behavior:
-  // If AirLabs returns no matching flight,
-  // save a placeholder record.
-  //
-  // API/network errors still throw an error.
-  //
-  // lookupFlight calculates the flight status
-  // using AirLabs timestamps, including
-  // whether the expected arrival has passed.
+  // lookupFlight handles:
+  // - Flight matching
+  // - Flight status calculation
+  // - Estimated departure time
+  // - TBD information
+  // - Preserving the selected departure date
 
   const flightDetails = await lookupFlight(flightNumber, departureDate, {
     allowFallback: true,
   });
 
   // ======================================
-  // 7A. DETERMINE STATUS WHEN ADDING
+  // 7. RECHECK OWNERSHIP AND DUPLICATES
   // ======================================
-
-  // A matching flight whose arrival time
-  // has passed is returned as Completed
-  // by lookupFlight().
-  //
-  // Preserve all other calculated statuses.
-  //
-  // Do not mark unmatched placeholder flights
-  // as Completed because their arrival time
-  // is unknown.
-
-  const flightStatus =
-    flightDetails.status === "completed" ? "completed" : flightDetails.status;
-
-  // ======================================
-  // 8. RECHECK DUPLICATES AND OWNERSHIP
-  // ======================================
-
-  // Recheck inside a transaction to reduce
-  // the chance of duplicate records from
-  // rapid submissions.
 
   await prisma.$transaction(async (tx) => {
     const ownedTrip = await tx.trip.findFirst({
@@ -175,74 +146,26 @@ export async function addFlight(formData: FormData, tripId: string) {
     }
 
     // ======================================
-    // 9. SAVE FLIGHT
+    // 8. SAVE FLIGHT
     // ======================================
 
     await tx.flight.create({
       data: {
-        flightNumber: flightDetails.flightNumber,
-
-        airline: flightDetails.airline,
-
-        // ======================================
-        // DEPARTURE INFORMATION
-        // ======================================
-
-        departureAirport: flightDetails.departureAirport,
-
-        departureDate: flightDetails.departureDate,
-
-        departureTime: flightDetails.departureTime,
-
-        // Departure terminal and gate
-        departureTerminal: flightDetails.departureTerminal,
-
-        departureGate: flightDetails.departureGate,
-
-        // ======================================
-        // ARRIVAL INFORMATION
-        // ======================================
-
-        arrivalAirport: flightDetails.arrivalAirport,
-
-        arrivalDate: flightDetails.arrivalDate,
-
-        arrivalTime: flightDetails.arrivalTime,
-
-        // Arrival terminal and gate
-        arrivalTerminal: flightDetails.arrivalTerminal,
-
-        arrivalGate: flightDetails.arrivalGate,
-
-        // ======================================
-        // FLIGHT STATUS
-        // ======================================
-
-        // Save Completed immediately when
-        // lookupFlight confirms that the
-        // matching flight's arrival time
-        // has already passed.
-
-        status: flightStatus,
-
+        ...flightDetails,
         tripId,
       },
     });
   });
 
   // ======================================
-  // 10. REFRESH TRIP DATA
+  // 9. REVALIDATE TRIP PAGE
   // ======================================
 
   revalidatePath(`/trips/${tripId}`);
 
   // ======================================
-  // 11. RETURN SUCCESS
+  // 10. RETURN SUCCESS
   // ======================================
-
-  // Do not call redirect() here.
-  // The client component will navigate after
-  // the server action completes successfully.
 
   return {
     success: true,
