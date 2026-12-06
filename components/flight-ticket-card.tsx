@@ -32,7 +32,7 @@ interface FlightTicketCardProps {
 function formatFlightDate(value: string | null) {
   if (!value) return "TBD";
 
-  const date = value.split("T")[0];
+  const date = value.trim().split(/[T ]/)[0];
   const parts = date.split("-");
 
   if (parts.length !== 3) return value;
@@ -51,7 +51,14 @@ function formatFlightTime(value: string | null) {
 
   const [hours, minutes] = value.split(":").map(Number);
 
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) {
+  if (
+    !Number.isInteger(hours) ||
+    !Number.isInteger(minutes) ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
     return value;
   }
 
@@ -62,90 +69,72 @@ function formatFlightTime(value: string | null) {
 }
 
 // ======================================
-// FLIGHT STATUS
+// NORMALIZE FLIGHT STATUS
 // ======================================
 
-function getStatusStyle(status: string) {
-  switch (status.toLowerCase()) {
-    // ======================================
-    // SCHEDULED
-    // More than 10 hours before departure
-    // ======================================
+function normalizeStatus(status: string): string {
+  const normalized = status
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
 
-    case "scheduled":
-      return "bg-[#55534B] text-[#F2EFE6]";
-
-    // ======================================
-    // ON TIME
-    // Within 10 hours before departure
-    // ======================================
-
-    case "on-time":
-      return "bg-[#205B3A] text-[#D8F5DF]";
-
-    // ======================================
-    // EARLY
-    // Estimated departure before scheduled
-    // ======================================
-
-    case "early":
-      return "bg-[#526B32] text-[#F0F6DA]";
-
-    // ======================================
-    // DELAYED
-    // Estimated departure after scheduled
-    // ======================================
+  switch (normalized) {
+    case "cancel":
+    case "canceled":
+    case "cancelled":
+      return "cancelled";
 
     case "delay":
     case "delayed":
+      return "delay";
+
+    case "active":
+    case "enroute":
+    case "en-route":
+      return "en-route";
+
+    default:
+      return normalized || "scheduled";
+  }
+}
+
+// ======================================
+// FLIGHT STATUS STYLING
+// ======================================
+
+function getStatusStyle(status: string) {
+  switch (status) {
+    // Scheduled: more than 10 hours before departure.
+    case "scheduled":
+      return "bg-[#1E5DBC] text-[#DCEBFF]";
+
+    // On Time: within the departure tracking window.
+    case "on-time":
+      return "bg-[#205B3A] text-[#D8F5DF]";
+
+    // Early: estimated departure before scheduled.
+    case "early":
+      return "bg-[#F4D675] text-[#654B08]";
+
+    // Delayed: estimated departure after scheduled.
+    case "delay":
       return "bg-[#854019] text-[#FFE0BA]";
 
-    // ======================================
-    // CANCELLED
-    // Airline cancelled the flight
-    // ======================================
-
+    // Cancelled: airline cancelled the flight.
     case "cancelled":
-    case "canceled":
-    case "cancel":
       return "bg-[#842D36] text-[#FFE0E3]";
 
-    // ======================================
-    // EN ROUTE
-    // Actual departure confirmed
-    // ======================================
-
+    // En Route: flight is in progress.
     case "en-route":
-    case "active":
-      return "bg-[#254E78] text-[#DCEEFF]";
-
-    // ======================================
-    // LANDED
-    // AirLabs confirms landing
-    // ======================================
-
-    case "landed":
-      return "bg-[#365C43] text-[#E0F3E4]";
-
-    // ======================================
-    // COMPLETED
-    // Flight has passed expected arrival
-    // ======================================
-
-    case "completed":
-      return "bg-[#484B55] text-[#F0F0F4]";
-
-    // ======================================
-    // DIVERTED
-    // Flight diverted to another airport
-    // ======================================
-
-    case "diverted":
       return "bg-[#684577] text-[#F5E4FF]";
 
-    // ======================================
-    // DEFAULT
-    // ======================================
+    // Landed: arrival has been confirmed.
+    case "landed":
+      return "bg-[#176B68] text-[#D5F5EF]";
+
+    // Completed: more than 24 hours after arrival.
+    case "completed":
+      return "bg-[#484B55] text-[#F0F0F4]";
 
     default:
       return "bg-[#55534B] text-[#F2EFE6]";
@@ -157,9 +146,7 @@ function getStatusStyle(status: string) {
 // ======================================
 
 function formatStatus(status: string) {
-  const normalized = status.trim().toLowerCase();
-
-  switch (normalized) {
+  switch (status) {
     case "scheduled":
       return "Scheduled";
 
@@ -170,16 +157,12 @@ function formatStatus(status: string) {
       return "Early";
 
     case "delay":
-    case "delayed":
       return "Delayed";
 
     case "cancelled":
-    case "canceled":
-    case "cancel":
       return "Cancelled";
 
     case "en-route":
-    case "active":
       return "En Route";
 
     case "landed":
@@ -187,9 +170,6 @@ function formatStatus(status: string) {
 
     case "completed":
       return "Completed";
-
-    case "diverted":
-      return "Diverted";
 
     default:
       return status
@@ -222,7 +202,49 @@ export default function FlightTicketCard({
   onRefresh,
   isRefreshing = false,
 }: FlightTicketCardProps) {
-  const flightStatus = flight.status || "scheduled";
+  // ======================================
+  // FLIGHT STATUS
+  // ======================================
+
+  const flightStatus = normalizeStatus(flight.status || "scheduled");
+
+  const isCompleted = flightStatus === "completed";
+
+  // ======================================
+  // DETERMINE DISPLAY INFORMATION
+  // ======================================
+
+  // Completed, Scheduled, and Cancelled flights
+  // display TBD for time, terminal, gate, and
+  // arrival date information.
+
+  const showTBD =
+    flightStatus === "completed" ||
+    flightStatus === "scheduled" ||
+    flightStatus === "cancelled";
+
+  // Always preserve the user's departure date.
+  const departureDate = flight.departureDate;
+
+  // Departure information.
+  const departureTime = showTBD ? null : flight.departureTime;
+
+  const departureTerminal = showTBD ? null : flight.departureTerminal;
+
+  const departureGate = showTBD ? null : flight.departureGate;
+
+  // Arrival information.
+  const arrivalDate = showTBD ? null : flight.arrivalDate;
+
+  const arrivalTime = showTBD ? null : flight.arrivalTime;
+
+  const arrivalTerminal = showTBD ? null : flight.arrivalTerminal;
+
+  const arrivalGate = showTBD ? null : flight.arrivalGate;
+
+  // ======================================
+  // RENDER
+  // ======================================
 
   return (
     <div className="overflow-hidden rounded-2xl border border-brand-olive/25 bg-white shadow-sm transition-shadow hover:shadow-lg">
@@ -270,10 +292,14 @@ export default function FlightTicketCard({
               type="button"
               variant="ghost"
               size="icon"
-              disabled={isRefreshing || !onRefresh}
+              disabled={isRefreshing || !onRefresh || isCompleted}
               onClick={() => onRefresh?.(flight)}
               aria-label={`Refresh flight ${flight.flightNumber}`}
-              title="Refresh flight information"
+              title={
+                isCompleted
+                  ? "This flight is completed"
+                  : "Refresh flight information"
+              }
               className={`${headerActionButtonClass} text-brand-orange`}
             >
               <RefreshCw
@@ -356,12 +382,14 @@ export default function FlightTicketCard({
               <div className="min-w-0 space-y-5">
                 <p className="flex items-center gap-2 whitespace-nowrap text-sm font-medium text-brand-ink">
                   <CalendarDays className="h-4 w-4 shrink-0 text-brand-orange" />
-                  {formatFlightDate(flight.departureDate)}
+
+                  {formatFlightDate(departureDate)}
                 </p>
 
                 <p className="flex items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
                   <Clock3 className="h-4 w-4 shrink-0 text-brand-orange" />
-                  {formatFlightTime(flight.departureTime)}
+
+                  {formatFlightTime(departureTime)}
                 </p>
               </div>
 
@@ -372,12 +400,14 @@ export default function FlightTicketCard({
               <div className="min-w-0 space-y-5">
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Building2 className="h-4 w-4 shrink-0 text-brand-orange" />
-                  <span>Terminal {flight.departureTerminal || "TBD"}</span>
+
+                  <span>Terminal {departureTerminal || "TBD"}</span>
                 </p>
 
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                   <DoorOpen className="h-4 w-4 shrink-0 text-brand-orange" />
-                  <span>Gate {flight.departureGate || "TBD"}</span>
+
+                  <span>Gate {departureGate || "TBD"}</span>
                 </p>
               </div>
             </div>
@@ -397,10 +427,10 @@ export default function FlightTicketCard({
               "lg:pl-6 lg:pt-0"
             }
           >
-            {" "}
             <p className="mb-5 text-sm font-semibold uppercase tracking-wider text-brand-olive">
               Arrival
             </p>
+
             <div className="grid grid-cols-2 gap-x-4 gap-y-5">
               {/* ====================================== */}
               {/* DATE AND TIME */}
@@ -409,12 +439,14 @@ export default function FlightTicketCard({
               <div className="min-w-0 space-y-5">
                 <p className="flex items-center gap-2 whitespace-nowrap text-sm font-medium text-brand-ink">
                   <CalendarDays className="h-4 w-4 shrink-0 text-brand-orange" />
-                  {formatFlightDate(flight.arrivalDate)}
+
+                  {formatFlightDate(arrivalDate)}
                 </p>
 
                 <p className="flex items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
                   <Clock3 className="h-4 w-4 shrink-0 text-brand-orange" />
-                  {formatFlightTime(flight.arrivalTime)}
+
+                  {formatFlightTime(arrivalTime)}
                 </p>
               </div>
 
@@ -425,12 +457,14 @@ export default function FlightTicketCard({
               <div className="min-w-0 space-y-5">
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Building2 className="h-4 w-4 shrink-0 text-brand-orange" />
-                  <span>Terminal {flight.arrivalTerminal || "TBD"}</span>
+
+                  <span>Terminal {arrivalTerminal || "TBD"}</span>
                 </p>
 
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                   <DoorOpen className="h-4 w-4 shrink-0 text-brand-orange" />
-                  <span>Gate {flight.arrivalGate || "TBD"}</span>
+
+                  <span>Gate {arrivalGate || "TBD"}</span>
                 </p>
               </div>
             </div>
