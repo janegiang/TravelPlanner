@@ -103,10 +103,9 @@ const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const REQUEST_TIMEOUT_MS = 15000;
 
 const HOUR_SECONDS = 60 * 60;
-const DAY_SECONDS = 24 * HOUR_SECONDS;
 
 const SCHEDULED_THRESHOLD = 10 * HOUR_SECONDS;
-const COMPLETED_THRESHOLD = 24 * DAY_SECONDS;
+const COMPLETED_THRESHOLD = 24 * HOUR_SECONDS;
 
 // ======================================
 // VALIDATION
